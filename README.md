@@ -2,10 +2,10 @@
 
 SPARC is a foundation model that reconstructs a three-dimensional CT volume from a few X-ray projections. It is pretrained on 47,149 chest CT volumes with randomised acquisition geometry, so its encoder knows where each projection was taken. Pretraining took about 1,700 GPU-hours; with the released weights, it need not be repeated. This repository provides the code, the pretrained weights, the sixteen per-dataset reconstruction models behind the paper's results and the data splits.
 
-[Pretrained weights](https://huggingface.co/lyqun/SPARC) · [Reconstruction models](https://huggingface.co/lyqun/SPARC-reconstruction) · [Data splits](splits/)
+[Paper (preprint)](https://doi.org/10.21203/rs.3.rs-11354431/v1) · [Pretrained weights](https://huggingface.co/lyqun/SPARC) · [Reconstruction models](https://huggingface.co/lyqun/SPARC-reconstruction) · [Data splits](splits/)
 
 **A foundation model for three-dimensional anatomical reconstruction from sparse X-ray projections**
-Yiqun Lin, Jiayang Xu, Lie Ju and colleagues · Manuscript (2026)
+Yiqun Lin, Jiayang Xu, Lie Ju and colleagues · Preprint at [Research Square](https://doi.org/10.21203/rs.3.rs-11354431/v1) (2026)
 
 ## Highlights
 
@@ -30,9 +30,11 @@ git clone https://github.com/HORIZONHealthcare/SPARC.git
 cd SPARC
 conda create -n sparc python=3.11 -y
 conda activate sparc
-pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124
 pip install -r requirements.txt
 ```
+
+Install torchvision in the same command as torch: `timm` needs it, and if pip adds it later it also replaces torch with the newest release and its default CUDA build. For NVIDIA Blackwell GPUs (RTX 50 series, RTX PRO 6000), use `torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128` instead. On Linux systems with glibc older than 2.28 (for example CentOS 7), add `--prefer-binary` to both `pip install` commands. Installation takes about 2 minutes, most of it downloading PyTorch.
 
 ### 2. Get model weights and data
 
@@ -71,7 +73,32 @@ Convert each dataset with the scripts in `preprocessing/`. [`preprocessing/READM
 
 Then copy the split files into place with `cp -r splits "$DATA_ROOT/"`. A split lists volumes as `processed/<dataset>/<case>.zarr`, relative to `DATA_ROOT`, which is where the commands in `preprocessing/README.md` write them. [`splits/README.md`](splits/README.md) says how each split was made.
 
-### 3. Reconstruct and evaluate with the released models
+### 3. Run the demo
+
+The demo reconstructs two CT volumes from the TotalSegmentator test split (s0673 and s1240; CC BY 4.0) from eight simulated projections and scores them against the full CT. It needs the backbone from step 2 and the eight-projection TotalSegmentator model:
+
+```bash
+hf download lyqun/SPARC-reconstruction totalsegmentator_v8.pth --local-dir weights
+hf download lyqun/SPARC-demo --repo-type dataset --local-dir demo
+export DATA_ROOT=$PWD OUTPUT_ROOT=$PWD/outputs PYTHONPATH=.
+python preprocessing/preprocess_ts_zarr.py --manifest demo/demo_raw.csv \
+    --out-dir processed/totalsegmentator --out-manifest demo/demo.csv --workers 2
+python finetune_foundation_recon.py --config configs/totalsegmentator_v8.yaml \
+    --init_ckpt weights/sparc_stage2_backbone.pth --eval_ckpt weights/totalsegmentator_v8.pth \
+    --metrics_manifest demo/demo.csv --metrics_csv demo_metrics.csv
+```
+
+`demo_metrics.csv` should read
+
+```
+ct_path,psnr_db,ssim
+s0673,31.4690,0.900903
+s1240,31.3670,0.899845
+```
+
+which are the per-volume values in the paper (the last digit can differ between GPUs). The demo takes about 30 s on a workstation with an NVIDIA RTX PRO 6000, including model loading, and about 2 min on an NVIDIA RTX A6000 limited to one CPU core, where loading and resampling the CT dominate. To save the reconstructions and the matching ground truth as 256³ NumPy arrays in Hounsfield units, replace the last two options with `--export_manifest demo/demo.csv --export_dir demo_recon`.
+
+### 4. Reconstruct and evaluate with the released models
 
 ```bash
 export DATA_ROOT=/path/to/data        # holds splits/ and processed/
@@ -83,13 +110,13 @@ python finetune_foundation_recon.py --config configs/cq500_v8.yaml \
     --metrics_csv cq500_v8_metrics.csv
 ```
 
-This writes the PSNR and SSIM of every test volume; over the 71 CQ500 test volumes they average 33.06 dB and 0.9689, the values reported in the paper. Replace `--metrics_csv` with `--export_dir <folder>` to save the reconstructed volumes (and their ground truth) as NumPy arrays in Hounsfield units.
+This writes the PSNR and SSIM of every test volume; over the 71 CQ500 test volumes they average 33.06 dB and 0.9689, the values reported in the paper. To save the reconstructed volumes (and their ground truth) as NumPy arrays in Hounsfield units, replace the last two options with `--export_manifest "$DATA_ROOT/splits/cq500_test.csv" --export_dir <folder>`; without `--export_manifest`, the validation split is exported.
 
 Configs and splits are named like the models: the model `<dataset>_v<n>.pth` goes with the config `configs/<dataset>_v<n>.yaml` and the test split `splits/<dataset>_test.csv`. Each number of projections has its own model: evaluate a `v8` model with eight projections only.
 
 To adapt SPARC to your own dataset, copy one of these configs, point its manifests at your splits, and train from the pretrained backbone with `--init_ckpt weights/sparc_stage2_backbone.pth` (see below).
 
-### 4. Train
+### 5. Train
 
 ```bash
 export DATA_ROOT=/path/to/data        # holds splits/*.csv and the volumes they list
@@ -141,9 +168,10 @@ python finetune_foundation_recon.py --config configs/cq500_v8.yaml \
 
 | Component | Version or requirement |
 |---|---|
+| Operating system | Linux (x86_64 or aarch64). Tested on Ubuntu 26.04 and CentOS 7 (x86_64) and on the NVIDIA GH200 (aarch64) system used for the paper |
 | Python | 3.11 |
-| Framework | PyTorch 2.5.1; nanodrr 0.1.4; see `requirements.txt` |
-| CUDA / CPU | CUDA 12.4 |
+| Framework | PyTorch 2.5.1 (2.7.1 on Blackwell GPUs); nanodrr 0.1.4; see `requirements.txt` |
+| CUDA / CPU | CUDA 12.4 (12.8 on Blackwell GPUs) |
 | Hardware and GPU memory | Inference: one GPU with at least 8 GB (peak 5.7 GiB at a 256³ output grid, about 4 s per volume on an NVIDIA GH200). Training: the paper's models were trained on NVIDIA GH200 GPUs (96 GB); Stage 2 used 16 GPUs with one volume each, and per-dataset reconstruction used one GPU with three volumes per step. |
 
 ## Repository layout
@@ -180,12 +208,17 @@ which the paper uses to evaluate the reconstructions, are not included either.
 
 If you use this code, the weights or the splits, please cite:
 
+> Lin, Y. et al. A foundation model for three-dimensional anatomical reconstruction from sparse X-ray projections. Preprint at Research Square https://doi.org/10.21203/rs.3.rs-11354431/v1 (2026).
+
 ```bibtex
-@misc{lin2026sparc,
-  title  = {A foundation model for three-dimensional anatomical reconstruction from sparse X-ray projections},
-  author = {Lin, Yiqun and Xu, Jiayang and Ju, Lie and Guo, Jiarong and Wang, Weiru and Wang, Hualiang and Yao, Huifeng and Sun, Haoran and Pu, Bin and Li, Kenli and Alexander, Daniel C. and Cui, Hejie and Zhou, Yukun},
-  year   = {2026},
-  note   = {Manuscript}
+@article{lin2026sparc,
+  title   = {A foundation model for three-dimensional anatomical reconstruction from sparse X-ray projections},
+  author  = {Lin, Yiqun and Xu, Jiayang and Ju, Lie and Guo, Jiarong and Wang, Weiru and Wang, Hualiang and Yao, Huifeng and Sun, Haoran and Pu, Bin and Li, Kenli and Alexander, Daniel C. and Cui, Hejie and Zhou, Yukun},
+  journal = {Research Square},
+  note    = {Preprint, version 1},
+  year    = {2026},
+  doi     = {10.21203/rs.3.rs-11354431/v1},
+  url     = {https://doi.org/10.21203/rs.3.rs-11354431/v1}
 }
 ```
 

@@ -1,6 +1,6 @@
-# Tested with Python 3.11 and CUDA 12.4 on an NVIDIA GH200.
-# Install torch first, from the wheel index matching your CUDA:
-#   pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+# Tested with Python 3.11 and CUDA 12.4 on NVIDIA GH200 and RTX A6000 GPUs.
+# Install torch and torchvision first, together, from the wheel index matching your CUDA:
+#   pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124
 torch>=2.1          # tested 2.5.1
 numpy               # tested 2.4.3
 pandas              # tested 3.0.2
@@ -10,7 +10,7 @@ timm                # tested 1.0.26
 nibabel             # tested 5.4.2
 scikit-image        # tested 0.26.0
 zarr>=2.16,<3       # tested 2.18.7 (the v2 array/attrs API)
-nanodrr             # tested 0.1.4, differentiable DRR rendering
+nanodrr==0.1.4      # differentiable DRR rendering; later versions change the simulated projections slightly
 torchio             # tested 1.2.0, CT loading for nanodrr
 SimpleITK        # tested 2.5.3, preprocessing only (NIfTI and DICOM readers)
 numcodecs        # tested 0.15.1, zarr compression in preprocessing
